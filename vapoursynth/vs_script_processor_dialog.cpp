@@ -10,6 +10,16 @@
 
 #include <QCloseEvent>
 #include <QStatusBar>
+
+#include <cstdio>
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 #include <QLabel>
 #include <QLayout>
 
@@ -30,6 +40,7 @@ VSScriptProcessorDialog::VSScriptProcessorDialog(
                                                  , m_outputIndex(0)
                                                  , m_wantToFinalize(false)
                                                  , m_wantToClose(false)
+                                                 , m_exitWhenBusyOnClose(false)
                                                  , m_pStatusBar(nullptr)
                                                  , m_pStatusBarWidget(nullptr)
                                                  , m_readyPixmap(":tick.png")
@@ -208,6 +219,14 @@ void VSScriptProcessorDialog::slotScriptProcessorFinalized()
 // END OF void VSScriptProcessorDialog::slotScriptProcessofFinalized()
 //==============================================================================
 
+// Lets a close with frame requests still running end the process instead of waiting for them.
+void VSScriptProcessorDialog::setExitWhenBusyOnClose(bool a_exit)
+{
+  m_exitWhenBusyOnClose = a_exit;
+}
+
+//==============================================================================
+
 
 void VSScriptProcessorDialog::closeEvent(QCloseEvent * a_pEvent)
 {
@@ -218,6 +237,18 @@ void VSScriptProcessorDialog::closeEvent(QCloseEvent * a_pEvent)
   stopAndCleanUp();
 
   bool finalized = m_pVapourSynthScriptProcessor->finalize();
+  if(!finalized && m_exitWhenBusyOnClose)
+  {
+    // a running filter call cannot be cancelled; ending the process frees its GPU memory at once
+    std::fputs("vsViewer: frame requests still running at close, exiting without waiting for them\n", stderr);
+    std::fflush(stdout);
+    std::fflush(stderr);
+#ifdef Q_OS_WIN
+    TerminateProcess(GetCurrentProcess(), 0);
+#else
+    _exit(0);
+#endif
+  }
   if(!finalized)
   {
     m_wantToFinalize = true;

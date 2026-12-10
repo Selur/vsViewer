@@ -51,6 +51,8 @@ class VSScriptProcessorDialog : public QDialog
 
     virtual void setScriptName(const QString & a_scriptName);
 
+    void setExitWhenBusyOnClose(bool a_exit);
+
   protected slots:
 
     virtual void slotWriteLogMessage(int a_messageType,
@@ -108,6 +110,7 @@ class VSScriptProcessorDialog : public QDialog
 
     bool m_wantToFinalize;
     bool m_wantToClose;
+    bool m_exitWhenBusyOnClose;
 
     QStatusBar * m_pStatusBar;
     ScriptStatusBarWidget * m_pStatusBarWidget;

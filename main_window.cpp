@@ -1001,6 +1001,8 @@ bool MainWindow::hybridCustom(const QStringList& arguments)
     }
 
     m_hideMainWindow = true;
+    // closing the preview ends a viewer started by the parent application; nothing is written there that could be cut off
+    m_pPreviewDialog->setExitWhenBusyOnClose(true);
   }
 
   return usingHybrid;
