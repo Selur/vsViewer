@@ -2996,7 +2996,8 @@ void PreviewDialog::previewValueAtPoint(size_t a_x, size_t a_y, int a_ret[])
   // the preview frame may be scaled down to the display size: picture coordinates are mapped onto it
   size_t x = a_x;
   size_t y = a_y;
-  const int previewWidth = m_cpVSAPI->getFrameWidth(m_cpPreviewFrame, 0);
+  // the packed frame is Gray8 with four bytes per pixel
+  const int previewWidth = m_cpVSAPI->getFrameWidth(m_cpPreviewFrame, 0) / 4;
   const int previewHeight = m_cpVSAPI->getFrameHeight(m_cpPreviewFrame, 0);
   if (previewWidth <= 0 || previewHeight <= 0) return;
   if (m_cpFrame) {
