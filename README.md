@@ -53,9 +53,9 @@ went wrong, a second message:
 
 | Command | Meaning |
 | --- | --- |
-| `changeTo###<script.vpy>[###<crop>]` | load and preview the script; `<crop>` as for `--crop` |
+| `changeTo###<script.vpy>[###<crop>]` | load and preview the script; `<crop>` as for `--crop`. While frames of the previous script are still being computed, vsViewer says so and loads the script (with its crop) once they are done; a newer `changeTo` replaces a waiting one |
 | `crop###<on\|off>#<left>#<right>#<top>#<bottom>` | set the crop panel |
-| `jumpTo###<frame>` | show the frame of the current output; a negative number counts from the end (-1 is the last frame). A number past the end shows the last frame and says so. While a frame is still being computed (right after `changeTo`, for example), the jump waits for it; during playback, playback continues from the new frame |
+| `jumpTo###<frame>` | show the frame of the current output; a negative number counts from the end (-1 is the last frame). A number past the end shows the last frame and says so. While a frame is still being computed (right after `changeTo`, for example), the jump waits for it; a jump sent while a script waits to load is shown in that script; during playback, playback continues from the new frame |
 
 ## Downloads
 

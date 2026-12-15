@@ -236,8 +236,18 @@ void PreviewDialog::setScriptName(const QString &a_scriptName)
 
 void PreviewDialog::previewScript(const QString &a_script, const QString &a_scriptName)
 {
-  QString previousScript = script();
-  QString previousScriptName = scriptName();
+  // a jump asked for the previous script does not carry over to this one
+  m_jumpAfterPreview.reset();
+  // a script that was still waiting is replaced; what was loaded before it stays the previous script
+  const QString previousScript = m_deferredPreview ? m_deferredPreviousScript : script();
+  const QString previousScriptName = m_deferredPreview ? m_deferredPreviousScriptName : scriptName();
+  m_deferredPreview = false;
+  loadPreview(a_script, a_scriptName, previousScript, previousScriptName);
+}
+
+PreviewDialog::PreviewLoad PreviewDialog::loadPreview(const QString &a_script, const QString &a_scriptName,
+                                                      const QString &previousScript, const QString &previousScriptName)
+{
   m_scriptTextChanged = false;
 
   // a reload keeps the output the user picked; stopAndCleanUp() resets it to 0
@@ -246,12 +256,24 @@ void PreviewDialog::previewScript(const QString &a_script, const QString &a_scri
   m_outputIndex = outputIndex;
 
   bool initialized = initialize(a_script, a_scriptName, ProcessReason::Preview);
+  // the previous script cannot be freed while frame requests run (a filter call cannot be cancelled): queued
+  // requests are dropped, and slotScriptProcessorFinalized() loads this script once the running ones are done
+  if (!initialized && m_wantToFinalize) {
+    m_deferredPreview = true;
+    m_deferredScript = a_script;
+    m_deferredScriptName = a_scriptName;
+    m_deferredPreviousScript = previousScript;
+    m_deferredPreviousScriptName = previousScriptName;
+    emit signalWriteLogMessage(mtWarning, tr("Frame requests of the previous script are still running; "
+                                             "%1 loads when they are done.").arg(a_scriptName.isEmpty() ? tr("the script") : a_scriptName));
+    return PreviewLoad::Deferred;
+  }
   // a reloaded script without the selected output falls back to output 0
   if (!initialized && m_outputIndex != 0) {
     m_outputIndex = 0;
     initialized = initialize(a_script, a_scriptName, ProcessReason::Preview);
   }
-  if (!initialized) return;
+  if (!initialized) return PreviewLoad::Failed;
 
   m_outputIndices = m_pVapourSynthScriptProcessor->getOutputIndices();
   if (m_outputIndices.size() > 0) {
@@ -285,7 +307,7 @@ void PreviewDialog::previewScript(const QString &a_script, const QString &a_scri
     }
     m_currentIsAudio = false;
     const VSVideoInfo *vi = m_nodeInfo[m_outputIndex].getAsVideo();
-    if (!vi) return;
+    if (!vi) return PreviewLoad::Failed;
 
     lastFrameNumber = vi->numFrames - 1;
     m_ui.frameNumberSpinBox->setMaximum(lastFrameNumber);
@@ -298,7 +320,7 @@ void PreviewDialog::previewScript(const QString &a_script, const QString &a_scri
   else {
     m_currentIsAudio = true;
     const VSAudioInfo *ai = m_nodeInfo[m_outputIndex].getAsAudio();
-    if (!ai) return;
+    if (!ai) return PreviewLoad::Failed;
 
     lastFrameNumber = ai->numFrames - 1;
     m_ui.frameNumberSpinBox->setMaximum(lastFrameNumber);
@@ -371,11 +393,43 @@ void PreviewDialog::previewScript(const QString &a_script, const QString &a_scri
   findAudioWithVideo();
 
   setTitle();
+  return PreviewLoad::Loaded;
 }
 
-// END OF void PreviewDialog::previewScript(const QString& a_script,
-//		const QString& a_scriptName)
+// END OF PreviewDialog::PreviewLoad PreviewDialog::loadPreview(const QString& a_script,
+//		const QString& a_scriptName, ...)
 //==============================================================================
+
+void PreviewDialog::slotScriptProcessorFinalized()
+{
+  const bool closing = m_wantToClose;
+  VSScriptProcessorDialog::slotScriptProcessorFinalized();
+  if (!m_deferredPreview) return;
+  if (closing) {
+    m_deferredPreview = false;
+    m_jumpAfterPreview.reset();
+    return;
+  }
+  // queued: the processor finalizes from inside its own frame queue handling
+  QMetaObject::invokeMethod(this, &PreviewDialog::runDeferredPreview, Qt::QueuedConnection);
+}
+
+void PreviewDialog::runDeferredPreview()
+{
+  if (!m_deferredPreview) return;
+  m_deferredPreview = false;
+  const PreviewLoad result = loadPreview(m_deferredScript, m_deferredScriptName, m_deferredPreviousScript,
+                                         m_deferredPreviousScriptName);
+  if (result == PreviewLoad::Deferred) return;
+
+  const std::optional<int> jump = m_jumpAfterPreview;
+  m_jumpAfterPreview.reset();
+  if (result == PreviewLoad::Loaded && jump) {
+    const QString note = ipcJumpToFrame(*jump);
+    if (!note.isEmpty()) emit signalWriteLogMessage(mtWarning, note);
+  }
+  emit signalDeferredPreviewDone(result == PreviewLoad::Loaded);
+}
 
 void PreviewDialog::stopAndCleanUp()
 {
@@ -1532,6 +1586,11 @@ void PreviewDialog::slotSetPlayFPSLimit()
 
 void PreviewDialog::slotPlay(bool a_play)
 {
+  // nothing to play while the previous script is freed for one that waits
+  if (a_play && m_deferredPreview) {
+    m_pActionPlay->setChecked(false);
+    return;
+  }
   if (m_playing == a_play) return;
 
   m_playing = a_play;
@@ -2714,6 +2773,8 @@ void PreviewDialog::setUpCropPanel()
 bool PreviewDialog::requestShowFrame(int a_frameNumber)
 {
   if (!m_pVapourSynthScriptProcessor->isInitialized()) return false;
+  // the previous script is being freed for one that waits; its frames are no longer asked for
+  if (m_deferredPreview) return false;
 
   if ((m_frameShown != -1) && (m_frameShown != m_frameExpected)) return false;
 
@@ -3307,6 +3368,12 @@ bool PreviewDialog::ipcAdjustCrop(const QString &cropping, const int cropLeft, c
 
 QString PreviewDialog::ipcJumpToFrame(int a_frame)
 {
+  // a jump sent after a script that still waits is meant for that script: it is shown once it is loaded
+  if (m_deferredPreview) {
+    m_jumpAfterPreview = a_frame;
+    return QString();
+  }
+
   const auto it = m_nodeInfo.find(m_outputIndex);
   if (it == m_nodeInfo.end() || !m_pVapourSynthScriptProcessor->isInitialized()) return QString("jumpTo needs a loaded script!");
 

@@ -121,6 +121,12 @@ MainWindow::MainWindow(SettingsManager *settings)
     this, SLOT(slotInsertTextIntoScriptAtCursor(const QString &)));
   connect(m_pSettingsDialog, SIGNAL(signalSettingsChanged()),
     m_pPreviewDialog, SLOT(slotSettingsChanged()));
+  // a changeTo that had to wait for the previous script gets its crop option once its script is loaded
+  connect(m_pPreviewDialog, &PreviewDialog::signalDeferredPreviewDone, this, [this](bool a_loaded) {
+    const QString option = m_deferredIpcCropOption;
+    m_deferredIpcCropOption.clear();
+    if (a_loaded && !option.isEmpty()) applyIpcCropOption(option);
+  });
 
   m_pBenchmarkDialog = new ScriptBenchmarkDialog(m_pSettingsManager, m_pVSScriptLibrary);
   connect(m_pBenchmarkDialog, SIGNAL(signalWriteLogMessage(int, const QString &)), this, SLOT(slotWriteLogMessage(int, const QString &)));
@@ -415,15 +421,7 @@ void MainWindow::slotTemplates()
 
 void MainWindow::slotPreview()
 {
-  if (m_pPreviewDialog->busy()) {
-    QString message = tr(
-      "Preview dialog appears busy processing "
-      "frames. Please stop any active actions in the dialog and wait "
-      "for script processor to finish processing.");
-    m_ui.logView->addEntry(message, LOG_STYLE_WARNING);
-    return;
-  }
-
+  // with frame requests still running, the preview loads the script once they are done (and says so)
   m_pPreviewDialog->previewScript(m_ui.scriptEdit->text(), m_scriptFilePath);
 }
 
@@ -1082,6 +1080,18 @@ bool MainWindow::applyIpcCrop(const QStringList& fields)
                                          fields.at(3).toInt(), fields.at(4).toInt());
 }
 
+void MainWindow::applyIpcCropOption(const QString& optionString)
+{
+  // the script is loaded by now, so a bad crop is reported but does not fail the changeTo
+  const QStringList options = optionString.split("#");
+  if (options.count() != CROP_SPEC_FIELDS) {
+    this->ipcSend(QString("ignoring crop option \"%1\": expected %2").arg(optionString, CROP_SPEC_FORM));
+  }
+  else if (!applyIpcCrop(options)) {
+    this->ipcSend("ignoring crop option: no video output to apply it to!");
+  }
+}
+
 void MainWindow::ipcCallMethod(const QString& typ, const QString& value, const QString &optionString)
 {
   // dispatched with or without an outbound client - it used to refuse (docs/issues.md #2)
@@ -1111,16 +1121,14 @@ void MainWindow::ipcCallMethod(const QString& typ, const QString& value, const Q
       }
       return;
     }
+    // a crop option of an earlier changeTo that is still waiting goes with its script
+    m_deferredIpcCropOption.clear();
     slotPreview();
     if (!optionString.isEmpty() && x == 0 && y == 0) {
-      // the script is loaded by now, so a bad crop is reported but does not fail the changeTo
-      const QStringList options = optionString.split("#");
-      if (options.count() != CROP_SPEC_FIELDS) {
-        this->ipcSend(QString("ignoring crop option \"%1\": expected %2").arg(optionString, CROP_SPEC_FORM));
-      }
-      else if (!applyIpcCrop(options)) {
-        this->ipcSend("ignoring crop option: no video output to apply it to!");
-      }
+      if (m_pPreviewDialog->previewDeferred())
+        m_deferredIpcCropOption = optionString;
+      else
+        applyIpcCropOption(optionString);
     }
     if (!m_hideMainWindow) {
       m_hideMainWindow = true;

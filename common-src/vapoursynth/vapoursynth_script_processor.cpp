@@ -270,7 +270,8 @@ VSNodeInfo VapourSynthScriptProcessor::nodeInfo(int a_outputIndex)
 bool VapourSynthScriptProcessor::requestFrameAsync(int a_frameNumber,
                                                    int a_outputIndex, bool a_needPreview)
 {
-  if(!m_initialized)
+  // while finalizing, a new request would start filter work the finalize then has to wait for
+  if(!m_initialized || m_finalizing)
     return false;
 
   if(a_frameNumber < 0)

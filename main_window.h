@@ -118,6 +118,8 @@ private:
   void ipcSend(const QString& message);
 
   bool applyIpcCrop(const QStringList& fields);
+  /// The crop option of changeTo: applied, or reported when it cannot be.
+  void applyIpcCropOption(const QString& optionString);
 
   bool checkHybridScript();
 
@@ -169,6 +171,8 @@ private:
   QThread* m_ipcClientThread;
   LocalSocketIpcServer* m_ipcServer;
   bool m_hideMainWindow;
+  // crop option of a changeTo whose script waits for the previous one's frame requests
+  QString m_deferredIpcCropOption;
 };
 
 #endif // MAINWINDOW_H

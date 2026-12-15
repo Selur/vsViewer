@@ -14,6 +14,7 @@
 #include <QIODevice>
 #include <chrono>
 #include <map>
+#include <optional>
 #include <vector>
 
 class QEvent;
@@ -55,7 +56,11 @@ class PreviewDialog : public VSScriptProcessorDialog
 
     virtual void setScriptName(const QString& a_scriptName) override;
 
+    /// Loads the script; while frame requests of the previous script still run, it loads once they are done.
     void previewScript(const QString& a_script, const QString& a_scriptName);
+
+    /// True while a script waits for the frame requests of the previous one (see previewScript()).
+    bool previewDeferred() const { return m_deferredPreview; }
 
     bool busy() const { return VSScriptProcessorDialog::busy(m_outputIndex); }
 
@@ -71,6 +76,8 @@ class PreviewDialog : public VSScriptProcessorDialog
 
     void signalPasteIntoScriptAtNewLine(const QString& a_line);
     void signalPasteIntoScriptAtCursor(const QString& a_line);
+    /// A script that waited for the previous one's frame requests has been loaded, or failed to load.
+    void signalDeferredPreviewDone(bool a_loaded);
 
   public slots:
 
@@ -82,6 +89,8 @@ class PreviewDialog : public VSScriptProcessorDialog
                                   const VSFrame* a_cpPreviewFrame) override;
 
     virtual void slotFrameRequestDiscarded(int a_frameNumber, int a_outputIndex, const QString& a_reason) override;
+
+    virtual void slotScriptProcessorFinalized() override;
 
     void slotShowFrame(int a_frameNumber, bool a_refreshCache = true);
 
@@ -311,6 +320,19 @@ class PreviewDialog : public VSScriptProcessorDialog
     // frame asked for over IPC while another frame was computed; -1 when none waits
     int m_pendingJumpFrame = -1;
     void applyPendingJump();
+
+    enum class PreviewLoad { Loaded, Deferred, Failed };
+    PreviewLoad loadPreview(const QString& a_script, const QString& a_scriptName, const QString& a_previousScript,
+                            const QString& a_previousScriptName);
+    void runDeferredPreview();
+    // the script that waits for the previous one's frame requests, and what was loaded before it
+    bool m_deferredPreview = false;
+    QString m_deferredScript;
+    QString m_deferredScriptName;
+    QString m_deferredPreviousScript;
+    QString m_deferredPreviousScriptName;
+    // frame asked for over IPC while a script waits; shown once it is loaded
+    std::optional<int> m_jumpAfterPreview;
 
     int m_bigFrameStep;
 
