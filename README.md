@@ -11,7 +11,10 @@ and it also runs as a stand-alone editor and viewer.
 - Sample aspect ratio: frames with `_SARNum`/`_SARDen` are shown with their pixel shape (the
   longer side grows, nothing is scaled down); switch "SAR" in the zoom panel, on by default.
   The crop assistant, snapshots and the clipboard keep picture pixels
-- Playback with audio: the first audio output plays along with the video output
+- Playback with audio: the first audio output plays along with the video output, or an audio
+  output on its own. Audio with more than two channels is folded down to stereo, or played with
+  all channels ("stereo" / "all" next to the Audio button; "all" falls back to stereo when the
+  audio device does not take the channels)
 - Color picker: source values (Y/U/V, R/G/B or gray) and displayed R/G/B under the cursor
 - Frame properties, snapshots and frame to clipboard
 - Windows: frames are drawn and scaled through Direct3D 11; 10 bit output on HDR displays

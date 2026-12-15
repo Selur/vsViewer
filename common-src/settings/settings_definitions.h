@@ -82,6 +82,7 @@ extern const ZoomMode DEFAULT_ZOOM_MODE;
 extern const double DEFAULT_ZOOM_RATIO;
 extern const Qt::TransformationMode DEFAULT_SCALE_MODE;
 extern const bool DEFAULT_APPLY_SAR;
+extern const bool DEFAULT_PLAY_ALL_AUDIO_CHANNELS;
 extern const CropMode DEFAULT_CROP_MODE;
 extern const int DEFAULT_CROP_ZOOM_RATIO;
 extern const bool DEFAULT_PROMPT_TO_SAVE_CHANGES;

@@ -12,6 +12,7 @@ const ZoomMode DEFAULT_ZOOM_MODE = ZoomMode::NoZoom;
 const double DEFAULT_ZOOM_RATIO = 2.0;
 const Qt::TransformationMode DEFAULT_SCALE_MODE = Qt::FastTransformation;
 const bool DEFAULT_APPLY_SAR = true;
+const bool DEFAULT_PLAY_ALL_AUDIO_CHANNELS = false;
 const CropMode DEFAULT_CROP_MODE = CropMode::Relative;
 const int DEFAULT_CROP_ZOOM_RATIO = 1;
 const bool DEFAULT_PROMPT_TO_SAVE_CHANGES = true;

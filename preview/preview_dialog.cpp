@@ -671,7 +671,7 @@ void PreviewDialog::slotFrameRequestDiscarded(int a_frameNumber, int a_outputInd
       if (m_audioWithVideoInFlight > 0) --m_audioWithVideoInFlight;
       const int64_t samples = std::min<int64_t>(VS_AUDIO_FRAME_SAMPLES,
                                                 m_audioWithVideoFormat.numSamples - int64_t(a_frameNumber) * VS_AUDIO_FRAME_SAMPLES);
-      m_audioWithVideoCache[a_frameNumber] = QByteArray(int(std::max<int64_t>(samples, 0)) * m_audioWithVideoFormat.format.numChannels * 2, 0);
+      m_audioWithVideoCache[a_frameNumber] = QByteArray(int(std::max<int64_t>(samples, 0)) * m_sinkChannels * 2, 0);
     }
     return;
   }
@@ -1963,6 +1963,102 @@ void PreviewDialog::saveLastScrollBarPositions()
 // END OF void PreviewDialog::slotSaveGeometry()
 //==============================================================================
 
+namespace {
+
+// VapourSynth channel bit -> Qt channel position. Both count in the WAVE order, Qt from 1: bit n is position n + 1,
+// the second LFE has its own; the stereo, wide and surround direct pairs have no Qt position.
+QAudioFormat::AudioChannelPosition qtChannelPosition(int a_vsBit)
+{
+  if (a_vsBit >= acFrontLeft && a_vsBit <= acTopBackRight) return QAudioFormat::AudioChannelPosition(a_vsBit + 1);
+  if (a_vsBit == acLowFrequency2) return QAudioFormat::LFE2;
+  return QAudioFormat::UnknownPosition;
+}
+
+// the sink's channel configuration for a VapourSynth layout; unknown when Qt has no position for one of its channels
+QAudioFormat::ChannelConfig qtChannelConfig(uint64_t a_layout)
+{
+  quint32 config = 0;
+  for (int bit = 0; bit < 64; ++bit) {
+    if (!(a_layout & (uint64_t(1) << bit))) continue;
+    const QAudioFormat::AudioChannelPosition position = qtChannelPosition(bit);
+    if (position == QAudioFormat::UnknownPosition) return QAudioFormat::ChannelConfigUnknown;
+    config |= 1u << position;
+  }
+  return QAudioFormat::ChannelConfig(config);
+}
+
+// weights of one channel in the stereo fold-down: the front pair as it is, centre to both sides, back, side and
+// front-of-centre channels to their side at -3 dB, LFE left out, anything else at -3 dB to both sides
+void foldDownWeights(int a_vsBit, float *a_pLeft, float *a_pRight)
+{
+  constexpr float m3dB = 0.70710678f;
+  switch (a_vsBit) {
+  case acFrontLeft: *a_pLeft = 1.0f; *a_pRight = 0.0f; break;
+  case acFrontRight: *a_pLeft = 0.0f; *a_pRight = 1.0f; break;
+  case acFrontCenter: *a_pLeft = m3dB; *a_pRight = m3dB; break;
+  case acLowFrequency:
+  case acLowFrequency2: *a_pLeft = 0.0f; *a_pRight = 0.0f; break;
+  case acBackLeft:
+  case acSideLeft:
+  case acFrontLeftOFCenter: *a_pLeft = m3dB; *a_pRight = 0.0f; break;
+  case acBackRight:
+  case acSideRight:
+  case acFrontRightOFCenter: *a_pLeft = 0.0f; *a_pRight = m3dB; break;
+  default: *a_pLeft = m3dB; *a_pRight = m3dB; break;
+  }
+}
+
+// sink channel of each source channel in the device's own layout: every channel goes to its position there; the
+// back and the side pair stand in for each other when the device has only one of them. Empty when a channel finds
+// no place (or has no Qt position).
+std::vector<int> deviceChannelMap(uint64_t a_layout, QAudioFormat::ChannelConfig a_device)
+{
+  // the device's positions in ascending order are its channel order (WAVE order); bit 0 is "unknown"
+  std::vector<int> devicePositions;
+  for (int position = 1; position < 32; ++position)
+    if (quint32(a_device) & (1u << position)) devicePositions.push_back(position);
+  std::vector<int> sourcePositions;
+  for (int bit = 0; bit < 64; ++bit) {
+    if (!(a_layout & (uint64_t(1) << bit))) continue;
+    const QAudioFormat::AudioChannelPosition position = qtChannelPosition(bit);
+    if (position == QAudioFormat::UnknownPosition) return {};
+    sourcePositions.push_back(position);
+  }
+  auto deviceIndex = [&devicePositions](int a_position) {
+    const auto it = std::find(devicePositions.begin(), devicePositions.end(), a_position);
+    return it == devicePositions.end() ? -1 : int(it - devicePositions.begin());
+  };
+  auto standIn = [](int a_position) {
+    switch (a_position) {
+    case QAudioFormat::BackLeft: return int(QAudioFormat::SideLeft);
+    case QAudioFormat::SideLeft: return int(QAudioFormat::BackLeft);
+    case QAudioFormat::BackRight: return int(QAudioFormat::SideRight);
+    case QAudioFormat::SideRight: return int(QAudioFormat::BackRight);
+    default: return int(QAudioFormat::UnknownPosition);
+    }
+  };
+
+  std::vector<int> map;
+  std::vector<bool> taken(devicePositions.size(), false);
+  for (int position : sourcePositions) {
+    const int index = deviceIndex(position);
+    map.push_back(index);
+    if (index >= 0) taken[index] = true;
+  }
+  for (size_t channel = 0; channel < map.size(); ++channel) {
+    if (map[channel] >= 0) continue;
+    const int other = standIn(sourcePositions[channel]);
+    const int index = other == QAudioFormat::UnknownPosition ? -1 : deviceIndex(other);
+    const bool usedBySource = std::find(sourcePositions.begin(), sourcePositions.end(), other) != sourcePositions.end();
+    if (index < 0 || taken[index] || usedBySource) return {};
+    map[channel] = index;
+    taken[index] = true;
+  }
+  return map;
+}
+
+}  // namespace
+
 void PreviewDialog::setAudioOutput()
 {
   openAudioSink(m_nodeInfo[m_outputIndex].getAsAudio(), m_outputIndex);
@@ -1972,25 +2068,71 @@ bool PreviewDialog::openAudioSink(const VSAudioInfo *a_pAudioInfo, int a_outputI
 {
   stopAudioOutput();
   if (!a_pAudioInfo) return false;
-  QAudioFormat af;
-  int numChannels = a_pAudioInfo->format.numChannels;
-  af.setChannelCount(numChannels);
-  af.setSampleRate(a_pAudioInfo->sampleRate);
+  const int sourceChannels = a_pAudioInfo->format.numChannels;
+  if (sourceChannels < 1) return false;
 
-  // Always convert to int16
-  int bytesPerSample = 2;
-  af.setSampleFormat(QAudioFormat::Int16);
+  // always 16 bit to the sink
+  const int bytesPerSample = 2;
+  auto sinkFormat = [a_pAudioInfo](int a_channels, QAudioFormat::ChannelConfig a_config) {
+    QAudioFormat af;
+    if (a_config != QAudioFormat::ChannelConfigUnknown)
+      af.setChannelConfig(a_config);  // sets the channel count too
+    else
+      af.setChannelCount(a_channels);
+    af.setSampleRate(a_pAudioInfo->sampleRate);
+    af.setSampleFormat(QAudioFormat::Int16);
+    return af;
+  };
 
   QAudioDevice device = QMediaDevices::defaultAudioOutput();
-  if (numChannels <= 2 && device.isFormatSupported(af)) {
-    m_pAudioSink = new QAudioSink(device, af);
-    m_pAudioSink->setVolume(m_audioVolume);
-    m_pAudioSink->setBufferSize(numChannels * bytesPerSample * VS_AUDIO_FRAME_SAMPLES * 3);
-    m_pAudioIODevice = m_pAudioSink->start();
-    return m_pAudioIODevice != nullptr;
+  QAudioFormat af;
+  int channels = 0;
+  std::vector<int> channelMap;
+  // all channels: with their positions from the layout, if the device takes them
+  if (sourceChannels > 2 && m_playAllAudioChannels) {
+#ifdef Q_OS_WIN
+    // Qt (6.10, dev alike) writes the ChannelConfig bits as the WAVE channel mask without translating them, one bit
+    // off (front left plays on front right, measured on a 7.1 device). So the sink takes the device's own channel
+    // count without a config (Qt writes KSAUDIO_SPEAKER_DIRECTOUT and keeps the order), and readAudioFrame() puts
+    // every channel at its position in the device's layout, which Qt reads correctly.
+    const QAudioFormat::ChannelConfig deviceConfig = device.channelConfiguration();
+    const std::vector<int> map = deviceChannelMap(a_pAudioInfo->format.channelLayout, deviceConfig);
+    const int deviceChannels = int(qPopulationCount(quint32(deviceConfig) & ~1u));
+    if (!map.empty() && deviceChannels > 2) {
+      af = sinkFormat(deviceChannels, QAudioFormat::ChannelConfigUnknown);
+      if (device.isFormatSupported(af)) {
+        channels = deviceChannels;
+        channelMap = map;
+      }
+    }
+#else
+    const QAudioFormat::ChannelConfig config = qtChannelConfig(a_pAudioInfo->format.channelLayout);
+    if (config != QAudioFormat::ChannelConfigUnknown) {
+      af = sinkFormat(sourceChannels, config);
+      if (device.isFormatSupported(af)) channels = sourceChannels;
+    }
+#endif
+    if (channels == 0)
+      emit signalWriteLogMessage(mtWarning, tr("Audio output #%1: the audio device does not take its %2 channels; "
+                                               "playing them folded down to stereo.").arg(a_outputIndex).arg(sourceChannels));
   }
-  qWarning() << QString("Audio format of node #%1 is not yet supported for playback.").arg(a_outputIndex).toStdString().c_str();
-  return false;
+  // otherwise as it is up to two channels, folded down to stereo above that (readAudioFrame())
+  if (channels == 0) {
+    channels = std::min(sourceChannels, 2);
+    af = sinkFormat(channels, QAudioFormat::ChannelConfigUnknown);
+    if (!device.isFormatSupported(af)) {
+      qWarning() << QString("Audio format of node #%1 is not yet supported for playback.").arg(a_outputIndex).toStdString().c_str();
+      return false;
+    }
+  }
+
+  m_sinkChannels = channels;
+  m_sinkChannelMap = channelMap;
+  m_pAudioSink = new QAudioSink(device, af);
+  m_pAudioSink->setVolume(m_audioVolume);
+  m_pAudioSink->setBufferSize(channels * bytesPerSample * VS_AUDIO_FRAME_SAMPLES * 3);
+  m_pAudioIODevice = m_pAudioSink->start();
+  return m_pAudioIODevice != nullptr;
 }
 
 void PreviewDialog::stopAudioOutput()
@@ -2003,6 +2145,8 @@ void PreviewDialog::stopAudioOutput()
     m_pAudioSink = nullptr;
     m_pAudioIODevice = nullptr;
   }
+  m_sinkChannels = 0;
+  m_sinkChannelMap.clear();
   m_audioCache.clear();
 }
 
@@ -2019,28 +2163,67 @@ QByteArray PreviewDialog::readAudioFrame(const VSFrame *a_cpFrame, const VSAudio
   if (m_cpVSAPI->getFrameType(a_cpFrame) != mtAudio) return QByteArray();
 
   const int numChannels = a_pAudioInfo->format.numChannels;
-  if (numChannels < 1 || numChannels > 2) return QByteArray();
+  if (numChannels < 1) return QByteArray();
+  // what the open sink takes; without one, what it would take in stereo mode
+  const int outChannels = m_sinkChannels > 0 ? m_sinkChannels : std::min(numChannels, 2);
+  const bool mapped = (m_sinkChannels > 0 && int(m_sinkChannelMap.size()) == numChannels);
+  const bool foldDown = (!mapped && outChannels == 2 && numChannels > 2);
+  if (outChannels != numChannels && !foldDown && !mapped) return QByteArray();
   const int bytesPerSample = a_pAudioInfo->format.bytesPerSample;
   const int bitsPerSample = a_pAudioInfo->format.bitsPerSample;
   const bool isFloat = a_pAudioInfo->format.sampleType == stFloat;
   const int samples = m_cpVSAPI->getFrameLength(a_cpFrame);
 
-  QByteArray data(samples * numChannels * 2, Qt::Uninitialized);
+  auto sampleAt = [&](const uint8_t *a_in, int a_i) -> int16_t {
+    if (isFloat) return dither32Fto16(reinterpret_cast<const float *>(a_in)[a_i]);
+    if (bytesPerSample == 2) return reinterpret_cast<const int16_t *>(a_in)[a_i];
+    if (bitsPerSample == 32) return int16_t(dither32to16(reinterpret_cast<const uint32_t *>(a_in)[a_i]));
+    return int16_t(reinterpret_cast<const int32_t *>(a_in)[a_i] >> (bitsPerSample - 16));
+  };
+
+  QByteArray data(samples * outChannels * 2, Qt::Uninitialized);
   int16_t *out = reinterpret_cast<int16_t *>(data.data());
+  // the device's own layout: every channel at its place there, the device's other channels silent
+  if (mapped) {
+    data.fill(0);
+    for (int channel = 0; channel < numChannels; ++channel) {
+      const uint8_t *in = m_cpVSAPI->getReadPtr(a_cpFrame, channel);
+      const int target = m_sinkChannelMap[channel];
+      for (int i = 0; i < samples; ++i) out[i * outChannels + target] = sampleAt(in, i);
+    }
+    return data;
+  }
+  if (!foldDown) {
+    for (int channel = 0; channel < numChannels; ++channel) {
+      const uint8_t *in = m_cpVSAPI->getReadPtr(a_cpFrame, channel);
+      for (int i = 0; i < samples; ++i) out[i * numChannels + channel] = sampleAt(in, i);
+    }
+    return data;
+  }
+
+  // stereo fold-down: the frame's planes come in the order of the layout's bits; the mix is halved against clipping
+  std::vector<int> bits;
+  for (int bit = 0; bit < 64; ++bit)
+    if (a_pAudioInfo->format.channelLayout & (uint64_t(1) << bit)) bits.push_back(bit);
+  std::vector<float> left(samples, 0.0f);
+  std::vector<float> right(samples, 0.0f);
   for (int channel = 0; channel < numChannels; ++channel) {
+    float weightLeft = 0.0f;
+    float weightRight = 0.0f;
+    foldDownWeights(channel < int(bits.size()) ? bits[channel] : -1, &weightLeft, &weightRight);
+    weightLeft *= 0.5f;
+    weightRight *= 0.5f;
+    if (weightLeft == 0.0f && weightRight == 0.0f) continue;
     const uint8_t *in = m_cpVSAPI->getReadPtr(a_cpFrame, channel);
     for (int i = 0; i < samples; ++i) {
-      int16_t value;
-      if (isFloat)
-        value = dither32Fto16(reinterpret_cast<const float *>(in)[i]);
-      else if (bytesPerSample == 2)
-        value = reinterpret_cast<const int16_t *>(in)[i];
-      else if (bitsPerSample == 32)
-        value = int16_t(dither32to16(reinterpret_cast<const uint32_t *>(in)[i]));
-      else
-        value = int16_t(reinterpret_cast<const int32_t *>(in)[i] >> (bitsPerSample - 16));
-      out[i * numChannels + channel] = value;
+      const float value = sampleAt(in, i);
+      left[i] += weightLeft * value;
+      right[i] += weightRight * value;
     }
+  }
+  for (int i = 0; i < samples; ++i) {
+    out[i * 2] = int16_t(std::clamp(std::lround(left[i]), -32768L, 32767L));
+    out[i * 2 + 1] = int16_t(std::clamp(std::lround(right[i]), -32768L, 32767L));
   }
   return data;
 }
@@ -2053,7 +2236,8 @@ void PreviewDialog::findAudioWithVideo()
       if (index == m_outputIndex) continue;
       VSNodeInfo info = m_pVapourSynthScriptProcessor->nodeInfo(index);
       const VSAudioInfo *audioInfo = info.isAudio() ? info.getAsAudio() : nullptr;
-      if (!audioInfo || audioInfo->format.numChannels > 2) continue;
+      // any channel count: more than two play folded down to stereo, or all of them (see openAudioSink())
+      if (!audioInfo) continue;
       m_audioWithVideoIndex = index;
       m_audioWithVideoFormat = *audioInfo;
       break;
@@ -2075,6 +2259,26 @@ void PreviewDialog::slotToggleAudioWithVideo(bool a_on)
   if (numFrames > 0) startAudioWithVideo((m_frameShown + 1) % numFrames);
 }
 
+void PreviewDialog::slotAudioChannelsChanged()
+{
+  m_playAllAudioChannels = m_ui.audioChannelsComboBox->currentData().toBool();
+  m_pSettingsManager->setPlayAllAudioChannels(m_playAllAudioChannels);
+
+  // an open sink has the old channel count: opened again, from where playback is
+  if (m_currentIsAudio) {
+    const bool playing = m_playing;
+    if (playing) slotPlay(false);
+    setAudioOutput();
+    if (playing) slotPlay(true);
+  }
+  else if (m_audioWithVideoActive) {
+    stopAudioWithVideo();
+    m_lastFrameShowTime = hr_clock::now();
+    const int numFrames = m_nodeInfo[m_outputIndex].numFrames();
+    if (numFrames > 0) startAudioWithVideo((m_frameShown + 1) % numFrames);
+  }
+}
+
 // the audio clock starts at a_firstFrame: from the sample under that frame, the first audio frame cut to it
 bool PreviewDialog::startAudioWithVideo(int a_firstFrame)
 {
@@ -2089,7 +2293,7 @@ bool PreviewDialog::startAudioWithVideo(int a_firstFrame)
   m_audioWithVideoStartFrame = a_firstFrame;
   m_audioWithVideoNextRequest = int(firstSample / VS_AUDIO_FRAME_SAMPLES);
   m_audioWithVideoNextWrite = m_audioWithVideoNextRequest;
-  m_audioWithVideoSkipBytes = int(firstSample % VS_AUDIO_FRAME_SAMPLES) * m_audioWithVideoFormat.format.numChannels * 2;
+  m_audioWithVideoSkipBytes = int(firstSample % VS_AUDIO_FRAME_SAMPLES) * m_sinkChannels * 2;
   m_audioWithVideoInFlight = 0;
   m_audioWithVideoActive = true;
   m_pAudioWithVideoTimer->start();
@@ -2116,7 +2320,7 @@ double PreviewDialog::audioWithVideoClock() const
   return std::max(0.0, m_pAudioSink->processedUSecs() / 1e6);
 #else
   // what the sink took, minus what still waits in its buffer (not measured on these backends)
-  const double bytesPerSecond = double(m_audioWithVideoFormat.sampleRate) * m_audioWithVideoFormat.format.numChannels * 2;
+  const double bytesPerSecond = double(m_audioWithVideoFormat.sampleRate) * m_sinkChannels * 2;
   const double buffered = double(m_pAudioSink->bufferSize() - m_pAudioSink->bytesFree()) / bytesPerSecond;
   return std::max(0.0, m_pAudioSink->processedUSecs() / 1e6 - buffered);
 #endif
@@ -2706,6 +2910,12 @@ void PreviewDialog::setUpTimeLinePanel()
   m_ui.audioButton->setChecked(m_audioWithVideo);
   m_ui.audioButton->setEnabled(false);
   connect(m_ui.audioButton, &QToolButton::toggled, this, &PreviewDialog::slotToggleAudioWithVideo);
+  // for audio alone and audio along with the picture
+  m_ui.audioChannelsComboBox->addItem(tr("stereo"), false);
+  m_ui.audioChannelsComboBox->addItem(tr("all"), true);
+  m_playAllAudioChannels = m_pSettingsManager->getPlayAllAudioChannels();
+  m_ui.audioChannelsComboBox->setCurrentIndex(m_playAllAudioChannels ? 1 : 0);
+  connect(m_ui.audioChannelsComboBox, &QComboBox::currentIndexChanged, this, &PreviewDialog::slotAudioChannelsChanged);
   m_ui.timeLineCheckButton->setDefaultAction(m_pActionToggleTimeLinePanel);
   m_ui.timeStepForwardButton->setDefaultAction(m_pActionTimeStepForward);
   m_ui.timeStepBackButton->setDefaultAction(m_pActionTimeStepBack);

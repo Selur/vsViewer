@@ -163,6 +163,7 @@ class PreviewDialog : public VSScriptProcessorDialog
     void slotProcessPlayQueue();
     void slotProcessAudioPlayQueue();
     void slotToggleAudioWithVideo(bool a_on);
+    void slotAudioChannelsChanged();
     void slotFeedAudioWithVideo();
 
     void slotLoadChapters();
@@ -306,6 +307,8 @@ class PreviewDialog : public VSScriptProcessorDialog
     void stopAudioOutput();
     void playAudioFrame();
 
+    /// Interleaved 16 bit samples for the sink: as many channels as it takes; folded down to stereo when it takes two
+    /// and the audio has more.
     QByteArray readAudioFrame(const VSFrame* a_cpFrame, const VSAudioInfo* a_pAudioInfo) const;
 
     void findAudioWithVideo();
@@ -453,6 +456,13 @@ class PreviewDialog : public VSScriptProcessorDialog
     std::map<int, AudioFrame> m_audioCache;
     QTimer* m_pAudioPlayTimer = nullptr;
     double m_audioVolume = 1.0;
+    // audio with more than two channels: all of them to the sink, or folded down to stereo (the default)
+    bool m_playAllAudioChannels = false;
+    // channels the open sink takes (readAudioFrame() writes this many); 0 without a sink
+    int m_sinkChannels = 0;
+    // sink channel of each source channel when all channels go out in the device's own layout (Windows); empty
+    // when the source channels go out in their own order or folded down
+    std::vector<int> m_sinkChannelMap;
 
     // the first audio output of the script, played along with a video output while the Audio button is on
     int m_audioWithVideoIndex = -1;

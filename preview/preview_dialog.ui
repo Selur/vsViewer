@@ -302,6 +302,13 @@
        </widget>
       </item>
       <item>
+       <widget class="QComboBox" name="audioChannelsComboBox">
+        <property name="toolTip">
+         <string>Audio with more than two channels: fold it down to stereo, or play all channels (falls back to stereo when the audio device does not take them)</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QLabel" name="label">
         <property name="text">
          <string>FPS limit mode:</string>

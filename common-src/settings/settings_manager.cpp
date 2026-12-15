@@ -29,6 +29,7 @@ const char ZOOM_MODE_KEY[] = "zoom_mode";
 const char ZOOM_RATIO_KEY[] = "zoom_ratio";
 const char SCALE_MODE_KEY[] = "scale_mode";
 const char APPLY_SAR_KEY[] = "apply_sar";
+const char AUDIO_CHANNELS_KEY[] = "audio_channels";
 const char CROP_MODE_KEY[] = "crop_mode";
 const char CROP_ZOOM_RATIO_KEY[] = "crop_zoom_ratio";
 const char RELOAD_FROM_DISK_KEY[] = "period_reload_from_disk";
@@ -697,6 +698,16 @@ bool SettingsManager::setScaleMode(Qt::TransformationMode a_scaleMode) { return 
 bool SettingsManager::getApplySar() const { return value(APPLY_SAR_KEY, DEFAULT_APPLY_SAR).toBool(); }
 
 bool SettingsManager::setApplySar(bool a_apply) { return setValue(APPLY_SAR_KEY, a_apply); }
+
+//==============================================================================
+
+bool SettingsManager::getPlayAllAudioChannels() const
+{
+  const QString defaultValue = DEFAULT_PLAY_ALL_AUDIO_CHANNELS ? "all" : "stereo";
+  return value(AUDIO_CHANNELS_KEY, defaultValue).toString() == "all";
+}
+
+bool SettingsManager::setPlayAllAudioChannels(bool a_all) { return setValue(AUDIO_CHANNELS_KEY, a_all ? "all" : "stereo"); }
 
 //==============================================================================
 

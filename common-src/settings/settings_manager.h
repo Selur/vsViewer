@@ -108,6 +108,12 @@ class SettingsManager : public SettingsManagerCore
 
     bool setApplySar(bool a_apply);
 
+    /// Audio with more than two channels: true plays all of them, false folds them down to stereo.
+    /// Stored as "audio_channels" = "all" / "stereo".
+    bool getPlayAllAudioChannels() const;
+
+    bool setPlayAllAudioChannels(bool a_all);
+
     CropMode getCropMode() const;
 
     bool setCropMode(CropMode a_cropMode);
