@@ -1,4 +1,4 @@
-# vsViewer r19.4.2
+# vsViewer r19.4.3
 
 A preview and viewer for [VapourSynth](https://www.vapoursynth.com/) scripts, based on
 VapourSynth Editor. It is the script preview used by [Hybrid](https://www.selur.de/),
