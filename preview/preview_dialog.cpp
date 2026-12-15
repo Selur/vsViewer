@@ -175,6 +175,9 @@ PreviewDialog::PreviewDialog(SettingsManager *a_pSettingsManager, VSScriptLibrar
   updateHighBitDepthOutput();
   connect(m_pPlayTimer, SIGNAL(timeout()), this, SLOT(slotProcessPlayQueue()));
   connect(this, SIGNAL(signalProcessorIdle(bool)), this, SLOT(slotEnableSwitchOutputIndex(bool)));
+  connect(this, &PreviewDialog::signalProcessorIdle, this, [this](bool a_idle) {
+    if (a_idle) applyPendingJump();
+  });
 
 #ifdef Q_OS_WIN
   qputenv("QT_MEDIA_BACKEND", QString("windows").toLocal8Bit());
@@ -385,6 +388,8 @@ void PreviewDialog::stopAndCleanUp()
     m_pSettingsManager->setLastPreviewFrame(m_frameExpected, m_inPreviewer);
     m_pSettingsManager->setLastPreviewTimestamp(m_frameTimestampExpected, m_inPreviewer);
   }
+  // a jump asked for the old script does not carry over to the next one
+  m_pendingJumpFrame = -1;
   m_frameShown = -1;
   m_framePixmap = QPixmap();
   m_frameImage = QImage();
@@ -592,6 +597,7 @@ void PreviewDialog::slotReceiveFrame(int a_frameNumber, int a_outputIndex, const
     setCurrentFrame(cpOutputFrame, cpPreviewFrame);
     m_frameShown = a_frameNumber;
     if (m_frameShown == m_frameExpected) m_ui.frameStatusLabel->setPixmap(m_readyPixmap);
+    applyPendingJump();
   }
 }
 
@@ -635,6 +641,7 @@ void PreviewDialog::slotFrameRequestDiscarded(int a_frameNumber, int a_outputInd
     m_ui.frameNumberSlider->setFrame(m_frameShown, false);
     m_ui.frameNumberSpinBox->setValue(m_frameShown);
     m_ui.frameStatusLabel->setPixmap(m_readyPixmap);
+    applyPendingJump();
   }
 }
 
@@ -3296,6 +3303,46 @@ bool PreviewDialog::ipcAdjustCrop(const QString &cropping, const int cropLeft, c
   this->setPreviewPixmap();
   m_changingCropValues = false;
   return true;
+}
+
+QString PreviewDialog::ipcJumpToFrame(int a_frame)
+{
+  const auto it = m_nodeInfo.find(m_outputIndex);
+  if (it == m_nodeInfo.end() || !m_pVapourSynthScriptProcessor->isInitialized()) return QString("jumpTo needs a loaded script!");
+
+  const int numFrames = it->second.numFrames();
+  if (numFrames <= 0) return QString("jumpTo: output %1 has no frames!").arg(m_outputIndex);
+
+  QString note;
+  int frame = a_frame;
+  if (frame < 0) frame = numFrames + frame;  // -1 is the last frame, as in the Jump to frame dialog
+  if (frame < 0 || frame >= numFrames) {
+    frame = std::clamp(frame, 0, numFrames - 1);
+    note = QString("jumpTo: frame %1 is outside 0..%2 of output %3, showing %4").arg(a_frame).arg(numFrames - 1).arg(m_outputIndex).arg(frame);
+  }
+
+  // playback jumps at once: slotShowFrame() restarts it, audio included, at the new frame
+  if (m_playing) {
+    m_pendingJumpFrame = -1;
+    slotShowFrame(frame, true);
+    return note;
+  }
+
+  // a frame still being computed would make the request fail or show the older frame last, so it waits for it
+  m_pendingJumpFrame = frame;
+  applyPendingJump();
+  return note;
+}
+
+void PreviewDialog::applyPendingJump()
+{
+  if (m_pendingJumpFrame < 0 || m_playing) return;
+  if (busy()) return;
+  if ((m_frameShown != -1) && (m_frameShown != m_frameExpected)) return;
+
+  const int frame = m_pendingJumpFrame;
+  m_pendingJumpFrame = -1;
+  slotShowFrame(frame, true);
 }
 
 int PreviewDialog::getScrollX() const { return m_ui.previewArea->horizontalScrollBar()->value(); }

@@ -47,6 +47,16 @@ Options for a calling application; every option takes a value:
 | `--listen-to <name>` | send messages to the local socket `<id><name>` (needs `--listen`) |
 | `--crop <on\|off>#<left>#<right>#<top>#<bottom>` | crop panel state and values |
 
+Commands on the `--listen` socket are UTF-8 text of the form `<command>###<value>[###<option>]`.
+With `--listen-to`, vsViewer answers each one with `<command> => <value>` and, if something
+went wrong, a second message:
+
+| Command | Meaning |
+| --- | --- |
+| `changeTo###<script.vpy>[###<crop>]` | load and preview the script; `<crop>` as for `--crop` |
+| `crop###<on\|off>#<left>#<right>#<top>#<bottom>` | set the crop panel |
+| `jumpTo###<frame>` | show the frame of the current output; a negative number counts from the end (-1 is the last frame). A number past the end shows the last frame and says so. While a frame is still being computed (right after `changeTo`, for example), the jump waits for it; during playback, playback continues from the new frame |
+
 ## Downloads
 
 GitHub Actions builds Windows x64, Linux x86_64 and macOS arm64 packages on every push

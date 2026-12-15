@@ -1140,6 +1140,17 @@ void MainWindow::ipcCallMethod(const QString& typ, const QString& value, const Q
     }
     return;
   }
+  if (typ == "jumpTo") {
+    bool ok = false;
+    const int frame = value.toInt(&ok);
+    if (!ok) {
+      this->ipcSend(QString("jumpTo expects a frame number, got \"%1\"!").arg(value));
+      return;
+    }
+    const QString note = m_pPreviewDialog->ipcJumpToFrame(frame);
+    if (!note.isEmpty()) this->ipcSend(note);
+    return;
+  }
 }
 // END OF void MainWindow::ipcCallMethod(const QString& typ, const QString& value, const QString &optionString)
 

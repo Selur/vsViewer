@@ -61,6 +61,9 @@ class PreviewDialog : public VSScriptProcessorDialog
 
     /// Returns false when there is nothing to crop - see the implementation.
     bool ipcAdjustCrop(const QString& cropping, const int cropLeft, const int cropRight, const int cropTop, const int cropBottom);
+    /// Shows frame a_frame of the current output (negative counts from the end); waits while a frame is computed.
+    /// Returns the note to send back, empty when the frame is shown or queued as asked.
+    QString ipcJumpToFrame(int a_frame);
     int getScrollX() const;
     int getScrollY() const;
 
@@ -305,6 +308,9 @@ class PreviewDialog : public VSScriptProcessorDialog
     qlonglong m_frameTimestampExpected;
     int m_frameShown;
     int m_lastFrameRequestedForPlay;
+    // frame asked for over IPC while another frame was computed; -1 when none waits
+    int m_pendingJumpFrame = -1;
+    void applyPendingJump();
 
     int m_bigFrameStep;
 
