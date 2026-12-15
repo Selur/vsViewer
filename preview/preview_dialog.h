@@ -104,6 +104,8 @@ class PreviewDialog : public VSScriptProcessorDialog
 
     void slotScaleModeChanged();
 
+    void slotApplySarToggled(bool a_apply);
+
     void slotToggleCropPanelVisible(bool a_cropPanelVisible);
 
     void slotCropModeChanged();
@@ -247,6 +249,13 @@ class PreviewDialog : public VSScriptProcessorDialog
 
     // the picture's own size from the node, the current image when the node has no fixed size
     QSize nativeFrameSize();
+    // a_native with the sample aspect ratio applied (one side made longer, never shorter); a_native when it is off
+    QSize sarFrameSize(const QSize& a_native) const;
+    // reads _SARNum/_SARDen of the frame; true when the ratio in use changed
+    bool updateSampleAspectRatio(const VSFrame* a_cpFrame);
+    // sample aspect ratio of the current frame; 0/0 when the frame has none (or an invalid one)
+    int64_t m_sarNum = 0;
+    int64_t m_sarDen = 0;
     // the size the preview node converts to: the display size when the picture is larger, else empty for native
     QSize previewSizeForDisplay();
     // hands the display size to the processor and shows the current frame again when it changed

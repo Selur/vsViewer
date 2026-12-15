@@ -11,6 +11,7 @@ const bool DEFAULT_ZOOM_PANEL_VISIBLE = true;
 const ZoomMode DEFAULT_ZOOM_MODE = ZoomMode::NoZoom;
 const double DEFAULT_ZOOM_RATIO = 2.0;
 const Qt::TransformationMode DEFAULT_SCALE_MODE = Qt::FastTransformation;
+const bool DEFAULT_APPLY_SAR = true;
 const CropMode DEFAULT_CROP_MODE = CropMode::Relative;
 const int DEFAULT_CROP_ZOOM_RATIO = 1;
 const bool DEFAULT_PROMPT_TO_SAVE_CHANGES = true;

@@ -28,6 +28,7 @@ const char ZOOM_PANEL_VISIBLE_KEY[] = "zoom_panel_visible";
 const char ZOOM_MODE_KEY[] = "zoom_mode";
 const char ZOOM_RATIO_KEY[] = "zoom_ratio";
 const char SCALE_MODE_KEY[] = "scale_mode";
+const char APPLY_SAR_KEY[] = "apply_sar";
 const char CROP_MODE_KEY[] = "crop_mode";
 const char CROP_ZOOM_RATIO_KEY[] = "crop_zoom_ratio";
 const char RELOAD_FROM_DISK_KEY[] = "period_reload_from_disk";
@@ -690,6 +691,12 @@ Qt::TransformationMode SettingsManager::getScaleMode() const
 }
 
 bool SettingsManager::setScaleMode(Qt::TransformationMode a_scaleMode) { return setValue(SCALE_MODE_KEY, (int)a_scaleMode); }
+
+//==============================================================================
+
+bool SettingsManager::getApplySar() const { return value(APPLY_SAR_KEY, DEFAULT_APPLY_SAR).toBool(); }
+
+bool SettingsManager::setApplySar(bool a_apply) { return setValue(APPLY_SAR_KEY, a_apply); }
 
 //==============================================================================
 

@@ -103,6 +103,11 @@ class SettingsManager : public SettingsManagerCore
 
     bool setScaleMode(Qt::TransformationMode a_scaleMode);
 
+    /// Show the picture with the sample aspect ratio from _SARNum/_SARDen.
+    bool getApplySar() const;
+
+    bool setApplySar(bool a_apply);
+
     CropMode getCropMode() const;
 
     bool setCropMode(CropMode a_cropMode);

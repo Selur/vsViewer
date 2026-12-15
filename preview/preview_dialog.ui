@@ -223,6 +223,16 @@
          <item>
           <widget class="QComboBox" name="scaleModeComboBox"/>
          </item>
+         <item>
+          <widget class="QCheckBox" name="applySarCheckBox">
+           <property name="toolTip">
+            <string>Show the picture with its sample aspect ratio (_SARNum/_SARDen frame properties)</string>
+           </property>
+           <property name="text">
+            <string>SAR</string>
+           </property>
+          </widget>
+         </item>
         </layout>
        </widget>
       </item>

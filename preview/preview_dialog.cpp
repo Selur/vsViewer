@@ -1470,14 +1470,19 @@ void PreviewDialog::slotPreviewAreaMouseOverPoint(double a_pX, double a_pY)
       int cropSize = m_ui.previewArea->frameWidth() * 2;
       int frameWidth = previewRect.width() * m_devicePixelRatio - cropSize;
       int frameHeight = previewRect.height() * m_devicePixelRatio - cropSize;
-      const QSize native = nativeFrameSize();
-      double scaleW = (double)frameWidth / native.width();
-      double scaleH = (double)frameHeight / native.height();
+      const QSize shown = sarFrameSize(nativeFrameSize());
+      double scaleW = (double)frameWidth / shown.width();
+      double scaleH = (double)frameHeight / shown.height();
       zoomRatio = scaleW < scaleH ? scaleW : scaleH;
     }
     if (zoomRatio <= 0) return;
-    frameX = (size_t)(a_pX * m_devicePixelRatio / zoomRatio);
-    frameY = (size_t)(a_pY * m_devicePixelRatio / zoomRatio);
+    // a sample aspect ratio stretches one axis more than the other: back to picture pixels per axis
+    const QSize native = nativeFrameSize();
+    const QSize shown = sarFrameSize(native);
+    const double zoomX = zoomRatio * double(shown.width()) / double(native.width());
+    const double zoomY = zoomRatio * double(shown.height()) / double(native.height());
+    frameX = (size_t)(a_pX * m_devicePixelRatio / zoomX);
+    frameY = (size_t)(a_pY * m_devicePixelRatio / zoomY);
     if ((frameX >= (size_t)width) || (frameY >= (size_t)height)) return;
   }
 
@@ -2685,6 +2690,9 @@ void PreviewDialog::setUpZoomPanel()
   connect(m_ui.zoomModeComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(slotZoomModeChanged()));
   connect(m_ui.zoomRatioSpinBox, SIGNAL(valueChanged(double)), this, SLOT(slotZoomRatioChanged(double)));
   connect(m_ui.scaleModeComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(slotScaleModeChanged()));
+
+  m_ui.applySarCheckBox->setChecked(m_pSettingsManager->getApplySar());
+  connect(m_ui.applySarCheckBox, &QCheckBox::toggled, this, &PreviewDialog::slotApplySarToggled);
 }
 
 // END OF void PreviewDialog::setUpZoomPanel()
@@ -2806,13 +2814,16 @@ void PreviewDialog::setPreviewPixmap()
 
   ZoomMode zoomMode = (ZoomMode)m_ui.zoomModeComboBox->currentData().toInt();
   if (zoomMode == ZoomMode::NoZoom) {
-    m_ui.previewArea->setFrame(m_frameImage, m_frameImage.size(), true, Qt::FastTransformation);
+    // no zoom shows picture pixels 1:1; a sample aspect ratio stretches one side, bilinear so the columns stay even
+    const QSize displaySize = sarFrameSize(m_frameImage.size());
+    m_ui.previewArea->setFrame(m_frameImage, displaySize, true,
+                               displaySize == m_frameImage.size() ? Qt::FastTransformation : Qt::SmoothTransformation);
     return;
   }
 
   Qt::TransformationMode scaleMode = (Qt::TransformationMode)m_ui.scaleModeComboBox->currentData().toInt();
   // from the picture's own size: the image may already be at display size
-  const QSize native = nativeFrameSize();
+  const QSize native = sarFrameSize(nativeFrameSize());
   QSize displaySize;
   if (zoomMode == ZoomMode::FixedRatio) {
     double ratio = m_ui.zoomRatioSpinBox->value();
@@ -2838,23 +2849,67 @@ QSize PreviewDialog::nativeFrameSize()
   return m_frameImage.size();
 }
 
+QSize PreviewDialog::sarFrameSize(const QSize &a_native) const
+{
+  if (!m_ui.applySarCheckBox->isChecked() || m_sarNum <= 0 || m_sarDen <= 0 || m_sarNum == m_sarDen || a_native.isEmpty())
+    return a_native;
+  // the longer side grows, so no picture line is lost: wide pixels widen the picture, tall ones heighten it
+  if (m_sarNum > m_sarDen)
+    return QSize(int(std::lround(double(a_native.width()) * double(m_sarNum) / double(m_sarDen))), a_native.height());
+  return QSize(a_native.width(), int(std::lround(double(a_native.height()) * double(m_sarDen) / double(m_sarNum))));
+}
+
+bool PreviewDialog::updateSampleAspectRatio(const VSFrame *a_cpFrame)
+{
+  int64_t num = 0;
+  int64_t den = 0;
+  if (a_cpFrame && m_cpVSAPI->getFrameType(a_cpFrame) == mtVideo) {
+    const VSMap *props = m_cpVSAPI->getFramePropertiesRO(a_cpFrame);
+    int errNum = 0;
+    int errDen = 0;
+    num = m_cpVSAPI->mapGetInt(props, "_SARNum", 0, &errNum);
+    den = m_cpVSAPI->mapGetInt(props, "_SARDen", 0, &errDen);
+    // 0/0 or a missing half means "unknown" in VapourSynth: square pixels
+    if (errNum || errDen || num <= 0 || den <= 0) num = den = 0;
+  }
+  if (num == m_sarNum && den == m_sarDen) return false;
+
+  const QSize native = nativeFrameSize();
+  const QSize before = sarFrameSize(native);
+  m_sarNum = num;
+  m_sarDen = den;
+  m_ui.applySarCheckBox->setToolTip(
+    m_sarNum > 0 ? tr("Show the picture with its sample aspect ratio %1:%2 (_SARNum/_SARDen)").arg(m_sarNum).arg(m_sarDen)
+                 : tr("Show the picture with its sample aspect ratio (_SARNum/_SARDen); this frame has none"));
+  return sarFrameSize(native) != before;
+}
+
+void PreviewDialog::slotApplySarToggled(bool a_apply)
+{
+  m_pSettingsManager->setApplySar(a_apply);
+  updatePreviewSize();
+  setPreviewPixmap();
+}
+
 // native for the crop panel (its coordinates are picture pixels), no zoom and any enlargement; the fit size otherwise
 QSize PreviewDialog::previewSizeForDisplay()
 {
   const QSize native = nativeFrameSize();
   if (native.isEmpty() || m_ui.cropPanel->isVisible()) return QSize();
+  // the display size includes the sample aspect ratio; the node only shrinks when both sides end up smaller
+  const QSize shown = sarFrameSize(native);
   const ZoomMode zoomMode = (ZoomMode)m_ui.zoomModeComboBox->currentData().toInt();
   QSize size;
   if (zoomMode == ZoomMode::FixedRatio) {
     const double ratio = m_ui.zoomRatioSpinBox->value();
     if (ratio >= 1.0) return QSize();
-    size = QSize(int(native.width() * ratio), int(native.height() * ratio));
+    size = QSize(int(shown.width() * ratio), int(shown.height() * ratio));
   }
   else if (zoomMode == ZoomMode::FitToFrame) {
     const double ratio = window()->devicePixelRatioF();
     const QRect previewRect = m_ui.previewArea->geometry();
     const int cropSize = m_ui.previewArea->frameWidth() * 2;
-    size = native.scaled(int(previewRect.width() * ratio) - cropSize, int(previewRect.height() * ratio) - cropSize, Qt::KeepAspectRatio);
+    size = shown.scaled(int(previewRect.width() * ratio) - cropSize, int(previewRect.height() * ratio) - cropSize, Qt::KeepAspectRatio);
   }
   else {
     return QSize();
@@ -2968,6 +3023,8 @@ void PreviewDialog::setCurrentFrame(const VSFrame *a_cpOutputFrame, const VSFram
     m_toChangeTitle = false;
     setTitle();
   }
+  // before the picture is sized; a new ratio also changes the size the preview node converts to (after this frame)
+  if (updateSampleAspectRatio(m_cpFrame)) QTimer::singleShot(0, this, [this]() { updatePreviewSize(); });
   if (m_cpPreviewFrame) {
     m_cpVSAPI->freeFrame(m_cpPreviewFrame);
     m_cpPreviewFrame = nullptr;
